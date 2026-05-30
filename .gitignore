@@ -1,0 +1,9 @@
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Nothing in this repo gets built — manifest, stubs/, and runtime/ are
+# all source. Listed here so contributors don't accidentally commit
+# IDE droppings if they open the folder in Rider / VS Code.
