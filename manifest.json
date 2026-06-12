@@ -1,4 +1,5 @@
 {
   "name": "Maid",
-  "version": "0.1.0"
+  "version": "0.2.0",
+  "minTranspilerVersion": "0.1.0-alpha.52"
 }

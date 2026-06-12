@@ -1,26 +1,16 @@
 # roblox-csharp-maid
 
-A [Maid](https://devforum.roblox.com/t/how-to-organize-your-code-with-good-coding-practices/235197#maid-9) cleanup helper, packaged as a [roblox-csharp](https://github.com/Stiexeno/roblox-csharp) plugin.
-
-Tracks tasks — `Instance`, `RBXScriptConnection`, function callback, or nested `Maid` — and cleans them up in a single call. Useful for component lifecycle management, scoped event subscriptions, and anywhere you'd otherwise hand-roll teardown code.
+Maid cleanup helper for [roblox-csharp](https://github.com/Stiexeno/roblox-csharp): collect cleanup tasks, dispose them all in one call.
 
 ## Install
 
-From your roblox-csharp project root:
-
 ```sh
-git clone https://github.com/Stiexeno/roblox-csharp-maid.git plugins/Maid
+roblox-csharp plugin add Stiexeno/roblox-csharp-maid
 ```
 
-That's it. The compiler scans `plugins/*/manifest.json` on every build and routes `Maid` references to the bundled Luau implementation. No NuGet package, no `aftman.toml` edits, no manual Rojo mounts (the `init` scaffold's `default.project.json` already includes `Plugins: { "$path": "out/plugins" }`).
+Pure library — no bootstrap, no transpiler extension. The runtime mounts at `ReplicatedStorage.Plugins.Maid`; the C# stub (`stubs/Maid.cs`) gives you the typed surface and the compiler routes `new Maid()` to the Luau implementation.
 
-If your project pre-dates the plugin-aware scaffold, add the mount under `ReplicatedStorage`:
-
-```json
-"Plugins": { "$path": { "optional": "out/plugins" } }
-```
-
-Then re-run `roblox-csharp` and the plugin lands at `ReplicatedStorage.Plugins.Maid`.
+Requires a roblox-csharp version with plugin loading (`roblox-csharp plugin add`).
 
 ## Usage
 
@@ -32,9 +22,13 @@ public class HitFx
     public void Initialize(Part part)
     {
         maid = new Maid();
-        maid.GiveTask(part);                    // destroyed on cleanup
+        maid.GiveTask(part);                             // destroyed on cleanup
         maid.GiveTask(part.Touched.Connect(OnTouched));  // disconnected on cleanup
-        maid.GiveTask(() => Logger.Log("bye")); // function fired on cleanup
+        maid.GiveTask(() => Logger.Log("bye"));          // invoked on cleanup
+
+        maid["highlight"] = MakeHighlight(part);         // keyed slot
+        maid["highlight"] = MakeHighlight(part);         // replaces: old one is cleaned now
+        maid["highlight"] = null;                        // cleans and clears the slot
     }
 
     public void Teardown()
@@ -42,7 +36,7 @@ public class HitFx
         maid.DoCleaning();
     }
 
-    private void OnTouched(Part other) { /* ... */ }
+    private void OnTouched(Part other) { }
 }
 ```
 
@@ -51,21 +45,31 @@ public class HitFx
 | Method | Behavior |
 |---|---|
 | `new Maid()` | Empty Maid. |
-| `Maid.GiveTask(object task)` | Adds a task. Accepted kinds: `Instance` (destroyed), `RBXScriptConnection` (disconnected), function/`Action` (invoked with no args), nested `Maid` or any table with a `DoCleaning` method (recursed into). |
-| `Maid.DoCleaning()` | Snapshots and clears the task list, then runs each task in insertion order. Re-entrant: a task that schedules another task during cleanup won't fire it in this pass. |
-| `Maid.Destroy()` | Alias for `DoCleaning()`. Lets a `Maid` itself be added as a task to a parent `Maid`. |
+| `GiveTask(object task)` | Appends a task. Throws immediately on `null` or unsupported types. |
+| `maid[key] = task` | Keyed slot. Replacing a key cleans the old task right away; assigning `null` cleans and clears the slot. Reading returns the current task or `null`. |
+| `DoCleaning()` | Snapshots and clears the task list, then runs each task in insertion order. Each task is error-isolated: a throwing task `warn`s and the rest still run. |
+| `Destroy()` | Alias for `DoCleaning()`, so a Maid can be given to a parent Maid. |
 
-## Layout
+## Supported task types
 
-```
-roblox-csharp-maid/
-├── manifest.json   ← { "name": "Maid" }
-├── stubs/Maid.cs   ← C# type signatures (no implementation)
-└── runtime/Maid.luau ← Lua implementation
-```
+| Task | Cleanup action |
+|---|---|
+| `RBXScriptConnection` | `:Disconnect()` |
+| `Instance` | `:Destroy()` |
+| function / `Action` | called with no args |
+| thread / coroutine | `task.cancel()` |
+| table with `DoCleaning` (e.g. nested `Maid`) | `:DoCleaning()` |
+| table with `Destroy` (disposables) | `:Destroy()` |
+| table with `Disconnect` (signal connections) | `:Disconnect()` |
 
-The C# stub gives you IntelliSense and typechecking; the Lua file is what actually runs in Roblox. The compiler swaps in a `CS.import` to the right rojo path so user code never sees the boundary.
+Table methods are tried in that priority order. Anything else is rejected at `GiveTask`/assignment time with an error.
+
+## Notes
+
+- `DoCleaning` snapshots first, so tasks added during cleanup fire on the *next* cleaning, not the current one. The Maid stays usable after cleaning.
+- Keyed tasks clean in insertion order alongside `GiveTask` tasks; replacing a key keeps its original position.
+- `Maid` carries the standard class scaffold (`.new` → `:constructor`), so subclassing it in C# is safe.
 
 ## License
 
-[MIT](LICENSE). Use it however.
+[MIT](LICENSE).
